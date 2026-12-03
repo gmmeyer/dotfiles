@@ -45,4 +45,10 @@ if [ "$(uname)" = "Darwin" ]; then
       fi
     done
   fi
+
+  # Cursor — shares VS Code's keybindings (its settings.json stays its own)
+  cursor_user="$HOME/Library/Application Support/Cursor/User"
+  if [ -d "$cursor_user" ] && [ -e "$HOME/.config/Code/User/keybindings.json" ]; then
+    ln -sf "$HOME/.config/Code/User/keybindings.json" "$cursor_user/keybindings.json"
+  fi
 fi
