@@ -10,6 +10,8 @@
 #
 # Sections:
 #   prelude  ~/.emacs.d (bbatsov/prelude checkout)
+#   emacs    ELPA/MELPA packages in ~/.emacs.d/elpa
+#   vim      Vundle bundles (legacy vim) and lazy.nvim plugins (neovim)
 #   prezto   zprezto submodule in the dotfiles repo (relinked with rcup)
 #   ai       Claude, Codex, OpenCode CLIs (unless managed by Homebrew)
 #   plugins  AI tool plugin/marketplace repos (claude CLI, codex, opencode)
@@ -22,7 +24,7 @@
 emulate -L zsh
 setopt local_options pipe_fail
 
-local -a all_sections=(prelude prezto ai plugins brew private)
+local -a all_sections=(prelude emacs vim prezto ai plugins brew private)
 local -a want=("$@") failed
 local dotfiles="${DOTFILES:-$HOME/dotfiles}"
 local red=$'\e[1;31m' dim=$'\e[2m' reset=$'\e[0m'
@@ -49,6 +51,101 @@ if _um_want prelude; then
     else
         # Missing, or only the rcm-linked overlay: install Prelude in place.
         "$dotfiles/install-prelude.sh" 2>&1 | sed 's/^/  /' || _um_fail prelude
+    fi
+fi
+
+# ------------------------------------------------------------------ emacs
+# Batch Emacs, without the full Prelude init: just the package archives from
+# the personal preload file, then upgrade everything in ~/.emacs.d/elpa.
+# `command` bypasses the emacs=emacsclient alias. A running daemon keeps the
+# old versions loaded until it is restarted.
+if _um_want emacs; then
+    _um_hdr "Emacs packages (~/.emacs.d/elpa)"
+    if (( ! $+commands[emacs] )); then
+        print "  skip: emacs is not installed"
+    elif [[ ! -d $HOME/.emacs.d/elpa ]]; then
+        print "  skip: no ~/.emacs.d/elpa yet (start Emacs once to install packages)"
+    else
+        local archives="$HOME/.emacs.d/personal/preload/packages.el"
+        local -a emacs_args=(--batch)
+        [[ -r $archives ]] && emacs_args+=(-l "$archives")
+        command emacs "${emacs_args[@]}" --eval '
+(progn
+  (require (quote package))
+  (setq package-user-dir (expand-file-name "elpa" user-emacs-directory))
+  (package-initialize)
+  (package-refresh-contents)
+  (let ((pkgs (package--upgradeable-packages)))
+    (if (null pkgs)
+        (message "All packages are up to date")
+      (message "Upgrading: %s" (mapconcat (function symbol-name) pkgs ", "))
+      ;; hide the per-file byte-compile chatter; errors still signal
+      (let ((inhibit-message t) (byte-compile-warnings nil))
+        (package-upgrade-all))
+      (message "Upgraded %d package(s); restart Emacs to load them" (length pkgs)))))' \
+            2>&1 | sed 's/^/  /' || _um_fail emacs
+    fi
+fi
+
+# -------------------------------------------------------------------- vim
+if _um_want vim; then
+    _um_hdr "Vim plugins"
+    local out
+    # Legacy vim: Vundle. PluginUpdate also installs any bundles listed in
+    # ~/.vimrc.bundles but missing. Ex mode (-es) so it runs without a
+    # terminal. Vim's exit status is useless here (any vimrc message makes
+    # -es exit 1), so success is judged from Vundle's own log instead.
+    if (( ! $+commands[vim] )); then
+        print "  skip: vim is not installed"
+    elif [[ ! -e $HOME/.vim/bundle/vundle/autoload/vundle.vim ]]; then
+        print "  skip: Vundle is not installed (run: git submodule update --init)"
+    else
+        print "  vim +PluginUpdate (Vundle)"
+        local vlog=$(mktemp "${TMPDIR:-/tmp}/updatemisc-vundle.XXXXXX")
+        UM_VUNDLE_LOG=$vlog command vim -es -u "$HOME/.vimrc" -i NONE \
+            -c 'PluginUpdate' \
+            -c 'call writefile(["updated: " . join(map(copy(g:vundle#updated_bundles), "v:val[2].name"), ", ")] + g:vundle#log, $UM_VUNDLE_LOG)' \
+            -c 'qall!' </dev/null &>/dev/null
+        if [[ ! -s $vlog ]]; then
+            print "    Vundle did not run (check ~/.vimrc)"
+            _um_fail "vim:vundle"
+        else
+            out=$(head -n 1 "$vlog")
+            [[ $out == "updated: " ]] && out="all bundles up to date"
+            print "    $out"
+            # git failures are logged as "> fatal: ..." / "> error: ..."
+            if grep -B3 -E '\] > (fatal|error):' "$vlog" | sed 's/^/    /'; then
+                _um_fail "vim:vundle"
+            fi
+        fi
+        rm -f "$vlog"
+    fi
+    # Neovim: lazy.nvim. `Lazy! sync` installs, updates and cleans, then
+    # rewrites lazy-lock.json (untracked machine state in ~/.config/nvim).
+    # Headless lazy logs every task, so report what moved by diffing the
+    # lockfile and show the full log only when something went wrong.
+    if (( ! $+commands[nvim] )); then
+        print "  skip: nvim is not installed"
+    else
+        print "  nvim +'Lazy! sync' (lazy.nvim)"
+        local lock="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/lazy-lock.json" before rc=0
+        before=$(cat "$lock" 2>/dev/null)
+        out=$(command nvim --headless '+Lazy! sync' +qa 2>&1) || rc=$?
+        out=$(print -r -- "$out" | sed $'s/\e\\[[0-9;]*m//g' | tr -d '\r')
+        # ignore the "log" task: it is upstream commit subjects
+        if (( rc )) || print -r -- "$out" | grep -vE '^\[[^]]+\] +log \|' \
+                | grep -qE 'fatal:|E[0-9]+:|[Ff]ailed'; then
+            print -r -- "$out" | sed 's/^/    /'
+            _um_fail "vim:lazy"
+        else
+            out=$(command diff <(print -r -- "$before") "$lock" 2>/dev/null \
+                | sed -nE 's/^> +"([^"]+)".*"commit": "([0-9a-f]{7}).*/\1 -> \2/p')
+            if [[ -n $out ]]; then
+                print -r -- "$out" | sed 's/^/    /'
+            else
+                print "    all plugins up to date"
+            fi
+        fi
     fi
 fi
 

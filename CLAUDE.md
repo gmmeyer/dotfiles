@@ -58,6 +58,7 @@ Platform-specific configs live in `tag-osx/` and `tag-linux/` directories (bash 
 - Primary: Emacs (via emacsclient, Prelude-based config in `emacs.d/`)
 - Neovim: modern lua config in `config/nvim/` (lazy.nvim, telescope, treesitter, native LSP — servers enable only if their binary is on PATH)
 - Legacy Vim: spf13-based config, Vundle for plugins (`vi` is aliased to nvim)
+- Plugins update non-interactively via `updatemisc emacs` (batch `package-upgrade-all` on `~/.emacs.d/elpa`) and `updatemisc vim` (Vundle `PluginUpdate` in ex mode + headless `Lazy! sync`)
 
 ## Key Aliases
 
